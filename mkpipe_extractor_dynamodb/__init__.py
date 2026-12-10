@@ -14,6 +14,10 @@ class DynamoDBExtractor(BaseExtractor, variant='dynamodb'):
         self.aws_access_key = connection.aws_access_key
         self.aws_secret_key = connection.aws_secret_key
 
+    def detect_tz_aware(self, table, spark):
+        """DynamoDB has no datetime type; ISO-8601 strings stay as-is."""
+        return table.iterate_column_type == 'datetime'
+
     def extract(self, table: TableConfig, spark, last_point: Optional[str] = None) -> ExtractResult:
         logger.info({
             'table': table.target_name,
@@ -51,6 +55,7 @@ class DynamoDBExtractor(BaseExtractor, variant='dynamodb'):
             scan_kwargs['FilterExpression'] = combined
             write_mode = 'append'
         elif table.replication_method.value == 'incremental' and last_point and table.iterate_column:
+            last_point = self.normalize_watermark(last_point, table, spark)
             from boto3.dynamodb.conditions import Attr
             if is_multi:
                 combined = None
@@ -105,7 +110,7 @@ class DynamoDBExtractor(BaseExtractor, variant='dynamodb'):
             values = [pdf[c].max() for c in columns]
             values = [v for v in values if v is not None and not pd.isna(v)]
             if values:
-                last_point_value = str(max(values))
+                last_point_value = self.format_watermark(max(values), table, spark)
 
         logger.info({
             'table': table.target_name,
